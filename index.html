@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Dereva trip</title>
+<link href="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.css" rel="stylesheet">
+<style>
+  :root { --brand: #0B6E4F; --ink: #1A1A1A; --muted: #666; --bg: #F7F7F7; --red: #C62828; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; font: 16px/1.5 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: var(--ink); background: var(--bg); }
+  body { display: flex; flex-direction: column; }
+  #map { flex: 1 1 50%; min-height: 260px; background: #E5E3DF; }
+  .panel { flex: 0 0 auto; background: #fff; padding: 20px 20px 28px; border-radius: 16px 16px 0 0; margin-top: -16px; position: relative; box-shadow: 0 -2px 12px rgba(0,0,0,.08); max-height: 55vh; overflow-y: auto; }
+  .brand { color: var(--brand); font-weight: 800; font-size: 14px; letter-spacing: .02em; margin: 0 0 6px; }
+  h1 { font-size: 22px; line-height: 1.25; margin: 0 0 6px; }
+  .status { font-size: 17px; font-weight: 600; margin: 0 0 14px; }
+  .row { margin: 0 0 8px; }
+  .label { color: var(--muted); font-size: 13px; display: block; }
+  .note { color: var(--muted); font-size: 14px; margin: 12px 0 0; }
+  .warn { color: var(--red); }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+  .driver { width: 22px; height: 22px; border-radius: 50%; background: #1565C0; border: 3px solid #fff; box-shadow: 0 0 0 6px rgba(21,101,192,.25); }
+  .center { padding: 40px 24px; text-align: center; }
+</style>
+</head>
+<body>
+<div id="map" role="img" aria-label="Map of the trip"></div>
+<div class="panel" id="panel">
+  <p class="brand">DEREVA</p>
+  <h1>Loading trip…</h1>
+</div>
+<script src="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.js"></script>
+<script>
+{
+  // Public settings: the publishable key is meant to be public. It can only call shared_trip.
+  const SUPABASE_URL = 'https://nozrvdfitokrpfrhxjda.supabase.co';
+  const SUPABASE_KEY = 'sb_publishable_QXGi9wS19hOkC4AKJMj8uA_MFA8WhEt';
+  const REFRESH_MS = 10000;
+
+  const token = new URLSearchParams(location.search).get('t') || '';
+  const panel = document.getElementById('panel');
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  const STATUS = {
+    requested: 'Looking for a driver…',
+    accepted: 'A driver is on the way to the car.',
+    arrived: 'The driver has arrived at the car.',
+    in_progress: 'On the way to the destination.',
+    completed: 'Trip complete. Arrived safely.',
+    cancelled: 'This trip was cancelled.',
+    refused: 'The driver refused the car for safety reasons.',
+  };
+
+  function showMessage(title, text) {
+    panel.innerHTML = `<p class="brand">DEREVA</p><h1>${esc(title)}</h1><p class="note">${esc(text)}</p>`;
+  }
+
+  let map = null, pickupPin = null, destPin = null, driverPin = null, fitted = false;
+
+  function drawMap(t) {
+    if (!window.maplibregl) return;
+    if (!map) {
+      map = new maplibregl.Map({
+        container: 'map',
+        style: 'https://tiles.openfreemap.org/styles/liberty',
+        center: [t.pickup_lng, t.pickup_lat],
+        zoom: 12,
+        attributionControl: { compact: true },
+      });
+      pickupPin = new maplibregl.Marker({ color: '#0B6E4F' }).setLngLat([t.pickup_lng, t.pickup_lat]).addTo(map);
+      destPin = new maplibregl.Marker({ color: '#D32F2F' }).setLngLat([t.dest_lng, t.dest_lat]).addTo(map);
+    }
+    if (t.driver_lat != null) {
+      if (!driverPin) {
+        const el = document.createElement('div');
+        el.className = 'driver';
+        driverPin = new maplibregl.Marker({ element: el }).addTo(map);
+      }
+      driverPin.setLngLat([t.driver_lng, t.driver_lat]);
+    } else if (driverPin) {
+      driverPin.remove();
+      driverPin = null;
+    }
+    if (!fitted) {
+      const b = new maplibregl.LngLatBounds([t.pickup_lng, t.pickup_lat], [t.pickup_lng, t.pickup_lat]);
+      b.extend([t.dest_lng, t.dest_lat]);
+      if (t.driver_lat != null) b.extend([t.driver_lng, t.driver_lat]);
+      map.fitBounds(b, { padding: 60, maxZoom: 15, duration: 0 });
+      fitted = true;
+    }
+  }
+
+  function drawPanel(t) {
+    const status = t.status === 'requested' && t.handback_count > 0
+      ? 'The first driver had to cancel. Finding another driver…'
+      : STATUS[t.status] || t.status;
+    const mins = t.driver_location_at ? (Date.now() - new Date(t.driver_location_at).getTime()) / 60000 : null;
+    panel.innerHTML = `
+      <p class="brand">DEREVA</p>
+      <h1>${esc(t.customer_first_name)}'s trip</h1>
+      <p class="status">${esc(status)}</p>
+      ${t.driver_first_name ? `<p class="row"><span class="label">Driver</span>${esc(t.driver_first_name)}</p>` : ''}
+      <p class="row"><span class="label">Car</span>${esc(t.car_description)} · ${esc(t.car_plate)}</p>
+      <p class="row"><span class="label"><span class="dot" style="background:#0B6E4F"></span>From</span>${esc(t.pickup_address)}</p>
+      <p class="row"><span class="label"><span class="dot" style="background:#D32F2F"></span>To</span>${esc(t.dest_address)}</p>
+      ${t.refusal_reason ? `<p class="row warn"><span class="label">Reason</span>${esc(t.refusal_reason)}</p>` : ''}
+      ${mins != null && mins > 2 ? `<p class="note">Driver's location last updated ${Math.round(mins)} minutes ago.</p>` : ''}
+      ${t.driver_lat != null ? '<p class="note"><span class="dot" style="background:#1565C0"></span>Blue dot: the driver, updated live.</p>' : ''}
+    `;
+  }
+
+  let timer = null;
+  async function load() {
+    try {
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/shared_trip`, {
+        method: 'POST',
+        headers: { apikey: SUPABASE_KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ p_token: token }),
+      });
+      const rows = res.ok ? await res.json() : [];
+      const t = rows[0];
+      if (!t) {
+        clearInterval(timer);
+        return showMessage('This link is not working', 'It may have expired (links last 24 hours) or been copied incorrectly.');
+      }
+      drawPanel(t);
+      drawMap(t);
+      if (['completed', 'cancelled', 'refused'].includes(t.status)) clearInterval(timer);
+    } catch {
+      // Keep the last view; try again on the next refresh.
+    }
+  }
+
+  if (!/^[0-9a-f-]{36}$/i.test(token)) {
+    showMessage('This link is not working', 'It looks incomplete. Ask for the link to be sent again.');
+  } else {
+    load();
+    timer = setInterval(load, REFRESH_MS);
+  }
+}
+</script>
+</body>
+</html>
