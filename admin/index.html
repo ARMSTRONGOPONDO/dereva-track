@@ -155,7 +155,7 @@
   // ---------- Tabs ----------
 
   const TABS = [
-    ['sos', 'SOS'], ['live', 'Live trips'], ['drivers', 'Drivers'], ['trips', 'Trips'],
+    ['sos', 'SOS'], ['live', 'Live trips'], ['drivers', 'Drivers'], ['trips', 'Trips'], ['bookings', 'Bookings'],
     ['reports', 'Reports'], ['money', 'Money'], ['settings', 'Settings'], ['log', 'Admin log'],
   ];
   let current = 'sos';
@@ -311,6 +311,30 @@
         render();
       }));
       bindEvents();
+    },
+
+    // Trips booked for later, and drivers' missed bookings (no-shows).
+    async bookings() {
+      const data = await rpc('admin_bookings');
+      const kindText = { missed_confirmation: 'did not confirm "still coming"', late_give_back: 'gave it back less than 2 hours before' };
+      main.innerHTML = `<h3>Upcoming bookings</h3>
+        ${data.bookings.length ? data.bookings.map((b) => `
+          <div class="card ${b.driver ? '' : 'urgent'}">
+            <b>${when(b.scheduled_for)}</b> · ${esc(b.plate)} · ${kes(b.fare_kes)}
+            <div>${esc(b.pickup)} → ${esc(b.dest)}</div>
+            <div>Customer: ${esc(b.customer)} <a href="tel:${esc(b.customer_phone)}">${esc(b.customer_phone)}</a></div>
+            <div>${b.driver ? `Driver: ${esc(b.driver)} <a href="tel:${esc(b.driver_phone)}">${esc(b.driver_phone)}</a> ${b.confirmed ? '<span class="tag green">confirmed</span>' : ''}` : '<span class="tag amber">no driver yet</span>'}</div>
+          </div>`).join('') : '<p class="muted">No upcoming bookings.</p>'}
+        <h3>Missed bookings (last 90 days)</h3>
+        <p class="muted">The number in brackets is how many still count (last 30 days, not cleared). Clear one after a real emergency.</p>
+        <div class="card"><table><tr><th>When</th><th>Driver</th><th>What</th><th></th></tr>
+          ${data.no_shows.length ? data.no_shows.map((n) => `<tr><td>${when(n.at)}</td><td>${esc(n.driver)} (${n.count_recent})<br><span class="muted">${esc(n.phone)}</span></td><td>${esc(kindText[n.kind] || n.kind)}</td>
+            <td>${n.cleared ? '<span class="muted">cleared</span>' : `<button data-clear="${n.id}">Clear</button>`}</td></tr>`).join('') : '<tr><td colspan="4" class="muted">None.</td></tr>'}
+        </table></div>`;
+      main.querySelectorAll('[data-clear]').forEach((b) => (b.onclick = async () => {
+        if (!confirm('Clear this missed booking? It will no longer count against the driver.')) return;
+        try { await rpc('admin_clear_no_show', { p_id: Number(b.dataset.clear) }); render(); } catch (e) { fail(e); }
+      }));
     },
 
     // Commission records (R-70 to R-73): what each driver owes, payments, corrections, CSV.
