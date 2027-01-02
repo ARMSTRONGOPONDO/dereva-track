@@ -7,7 +7,7 @@
 <title>Dereva trip</title>
 <link href="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.css" rel="stylesheet">
 <style>
-  :root { --brand: #0B6E4F; --ink: #1A1A1A; --muted: #666; --bg: #F7F7F7; --red: #C62828; }
+  :root { --brand: #1B2A4A; --accent: #F5A524; --ink: #1A1A1A; --muted: #666; --bg: #F7F7F7; --red: #C62828; }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; font: 16px/1.5 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: var(--ink); background: var(--bg); }
   body { display: flex; flex-direction: column; }
@@ -20,6 +20,11 @@
   .label { color: var(--muted); font-size: 13px; display: block; }
   .note { color: var(--muted); font-size: 14px; margin: 12px 0 0; }
   .warn { color: var(--red); }
+  .photos { display: flex; gap: 12px; margin: 8px 0; }
+  .photos figure { margin: 0; flex: 1; text-align: center; }
+  .photos img { width: 100%; max-width: 160px; aspect-ratio: 1; object-fit: cover; border-radius: 10px; background: #E8ECF4; }
+  .photos figcaption { font-size: 13px; color: var(--muted); }
+  .wrong { width: 100%; min-height: 48px; margin-top: 12px; border: 2px solid var(--red); border-radius: 10px; background: #fff; color: var(--red); font: 700 16px system-ui, sans-serif; cursor: pointer; }
   .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
   .driver { width: 22px; height: 22px; border-radius: 50%; background: #1565C0; border: 3px solid #fff; box-shadow: 0 0 0 6px rgba(21,101,192,.25); }
   .center { padding: 40px 24px; text-align: center; }
@@ -34,12 +39,18 @@
 <script src="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.js"></script>
 <script>
 {
-  // Public settings: the publishable key is meant to be public. It can only call shared_trip.
+  // Public settings: the publishable key is meant to be public. It can only call shared_trip
+  // and guardian_trip, which check the secret code in the link.
   const SUPABASE_URL = 'https://nozrvdfitokrpfrhxjda.supabase.co';
   const SUPABASE_KEY = 'sb_publishable_QXGi9wS19hOkC4AKJMj8uA_MFA8WhEt';
   const REFRESH_MS = 10000;
 
-  const token = new URLSearchParams(location.search).get('t') || '';
+  // ?t= is the ordinary share link; ?g= is a Guardian's (or key holder's) own link, which
+  // also shows the driver's full name and stops 1 hour after the trip ends.
+  const params = new URLSearchParams(location.search);
+  const guardianToken = params.get('g') || '';
+  const token = guardianToken || params.get('t') || '';
+  const RPC = guardianToken ? 'guardian_trip' : 'shared_trip';
   const panel = document.getElementById('panel');
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -69,8 +80,8 @@
         zoom: 12,
         attributionControl: { compact: true },
       });
-      pickupPin = new maplibregl.Marker({ color: '#0B6E4F' }).setLngLat([t.pickup_lng, t.pickup_lat]).addTo(map);
-      destPin = new maplibregl.Marker({ color: '#D32F2F' }).setLngLat([t.dest_lng, t.dest_lat]).addTo(map);
+      pickupPin = new maplibregl.Marker({ color: '#1B2A4A' }).setLngLat([t.pickup_lng, t.pickup_lat]).addTo(map);
+      destPin = new maplibregl.Marker({ color: '#F5A524' }).setLngLat([t.dest_lng, t.dest_lat]).addTo(map);
     }
     if (t.driver_lat != null) {
       if (!driverPin) {
@@ -92,7 +103,29 @@
     }
   }
 
+  // The key holder and Guardian see the driver's approved photo and the live selfie taken
+  // at the car, only during the trip (R-51). The links expire after 5 minutes, so fetch them
+  // again every 4 minutes.
+  let photos = null, photosAt = 0;
+  async function loadPhotos(t) {
+    if (!guardianToken || !t.can_see_photos) { photos = null; return; }
+    if (photos && Date.now() - photosAt < 240000 && (photos.live || t.status !== 'arrived')) return;
+    try {
+      const res = await fetch(`${SUPABASE_URL}/functions/v1/dereva`, {
+        method: 'POST',
+        headers: { apikey: SUPABASE_KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'link_photos', token: guardianToken }),
+      });
+      if (res.ok) { photos = await res.json(); photosAt = Date.now(); }
+    } catch {
+      // Try again on the next refresh.
+    }
+  }
+
+  const KEYS = { owner: 'the car owner', guard: 'a gate guard or security' };
+
   function drawPanel(t) {
+    const driverName = t.driver_name || t.driver_first_name;
     const status = t.status === 'requested' && t.handback_count > 0
       ? 'The first driver had to cancel. Finding another driver…'
       : STATUS[t.status] || t.status;
@@ -100,21 +133,31 @@
     panel.innerHTML = `
       <p class="brand">DEREVA</p>
       <h1>${esc(t.customer_first_name)}'s trip</h1>
+      ${guardianToken ? `<p class="note">You are ${esc(t.customer_first_name)}'s ${t.kind === 'guardian' ? 'Guardian' : 'contact'} for this trip.</p>` : ''}
       <p class="status">${esc(status)}</p>
-      ${t.driver_first_name ? `<p class="row"><span class="label">Driver</span>${esc(t.driver_first_name)}</p>` : ''}
+      ${driverName ? `<p class="row"><span class="label">Driver</span>${esc(driverName)}</p>` : ''}
       <p class="row"><span class="label">Car</span>${esc(t.car_description)} · ${esc(t.car_plate)}</p>
-      <p class="row"><span class="label"><span class="dot" style="background:#0B6E4F"></span>From</span>${esc(t.pickup_address)}</p>
-      <p class="row"><span class="label"><span class="dot" style="background:#D32F2F"></span>To</span>${esc(t.dest_address)}</p>
+      <p class="row"><span class="label"><span class="dot" style="background:#1B2A4A"></span>From</span>${esc(t.pickup_address)}</p>
+      <p class="row"><span class="label"><span class="dot" style="background:#F5A524"></span>To</span>${esc(t.dest_address)}</p>
       ${t.refusal_reason ? `<p class="row warn"><span class="label">Reason</span>${esc(t.refusal_reason)}</p>` : ''}
       ${mins != null && mins > 2 ? `<p class="note">Driver's location last updated ${Math.round(mins)} minutes ago.</p>` : ''}
       ${t.driver_lat != null ? '<p class="note"><span class="dot" style="background:#1565C0"></span>Blue dot: the driver, updated live.</p>' : ''}
+      ${photos && (photos.approved || photos.live) ? `
+        <p class="status">Is this the same person?</p>
+        <div class="photos">
+          <figure>${photos.approved ? `<img src="${esc(photos.approved)}" alt="The driver's Dereva photo">` : ''}<figcaption>Dereva photo</figcaption></figure>
+          <figure>${photos.live ? `<img src="${esc(photos.live)}" alt="Photo taken at the car">` : ''}<figcaption>${photos.live ? 'Taken at the car' : 'Not taken yet'}</figcaption></figure>
+        </div>
+        ${t.kind === 'key_holder' ? '<p class="note">Check the driver is the person in the photo, then give the keys and the start PIN.</p>' : ''}` : ''}
+      ${t.can_report_wrong_driver ? '<button class="wrong" data-wrong>This is not the same person</button>' : ''}
+      ${t.status === 'completed' && t.keys_to ? `<p class="status">Car home safe.</p><p class="row"><span class="label">Keys</span>Given to ${esc(t.keys_to === 'named' ? t.keys_person : KEYS[t.keys_to])}</p>` : ''}
     `;
   }
 
   let timer = null;
   async function load() {
     try {
-      const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/shared_trip`, {
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${RPC}`, {
         method: 'POST',
         headers: { apikey: SUPABASE_KEY, 'Content-Type': 'application/json' },
         body: JSON.stringify({ p_token: token }),
@@ -123,8 +166,11 @@
       const t = rows[0];
       if (!t) {
         clearInterval(timer);
-        return showMessage('This link is not working', 'It may have expired (links last 24 hours) or been copied incorrectly.');
+        return showMessage('This link is not working', guardianToken
+          ? 'It stops working 1 hour after the trip ends, or it may have been copied incorrectly.'
+          : 'It may have expired (links last 24 hours) or been copied incorrectly.');
       }
+      await loadPhotos(t);
       drawPanel(t);
       drawMap(t);
       if (['completed', 'cancelled', 'refused'].includes(t.status)) clearInterval(timer);
@@ -132,6 +178,25 @@
       // Keep the last view; try again on the next refresh.
     }
   }
+
+  // "This is not the same person": stops the trip and tells Dereva (key holder or Guardian).
+  panel.addEventListener('click', async (e) => {
+    if (!e.target.closest('[data-wrong]')) return;
+    if (!confirm('Stop the trip? The driver will be blocked and Dereva told straight away. Do not hand over the keys.')) return;
+    try {
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/link_wrong_driver`, {
+        method: 'POST',
+        headers: { apikey: SUPABASE_KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ p_token: guardianToken }),
+      });
+      alert(res.ok && (await res.json()) === true
+        ? 'Trip stopped. Dereva has been told and will call the customer. Keep the keys.'
+        : 'Could not stop the trip. Call the customer or 999 if you feel unsafe.');
+      load();
+    } catch {
+      alert('No connection. Call the customer or 999 if you feel unsafe.');
+    }
+  });
 
   if (!/^[0-9a-f-]{36}$/i.test(token)) {
     showMessage('This link is not working', 'It looks incomplete. Ask for the link to be sent again.');

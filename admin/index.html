@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Dereva admin</title>
+<style>
+  :root { --navy: #1B2A4A; --amber: #F5A524; --ink: #1A1A1A; --muted: #666; --bg: #F5F6F8; --line: #D5D9E0; --red: #B00020; --green: #2E7D32; --soft: #E8ECF4; }
+  * { box-sizing: border-box; min-width: 0; }
+  body { margin: 0; font: 16px/1.5 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: var(--ink); background: var(--bg); }
+  header { background: var(--navy); color: #fff; padding: 12px 16px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  header h1 { font-size: 20px; margin: 0; flex: 1; }
+  header h1 b { color: var(--amber); }
+  main { max-width: 1100px; margin: 0 auto; padding: 16px; }
+  nav { display: flex; gap: 6px; overflow-x: auto; padding: 8px 16px; background: #fff; border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; }
+  nav button { flex: none; }
+  button, .btn { font: 600 15px system-ui, sans-serif; min-height: 44px; padding: 8px 14px; border-radius: 10px; border: 1.5px solid var(--navy); background: #fff; color: var(--navy); cursor: pointer; }
+  button.main { background: var(--amber); border-color: var(--amber); color: var(--navy); }
+  button.danger { border-color: var(--red); color: var(--red); }
+  button.on { background: var(--navy); color: #fff; }
+  button:disabled { opacity: .5; }
+  button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
+  input, select, textarea { font: 16px system-ui, sans-serif; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; width: 100%; background: #fff; }
+  label { display: block; font-weight: 600; margin: 12px 0 4px; }
+  .card { background: #fff; border-radius: 14px; padding: 16px; margin-bottom: 12px; box-shadow: 0 2px 6px rgba(0,0,0,.06); }
+  .card.urgent { border-left: 6px solid var(--red); }
+  .card h3 { margin: 0 0 6px; font-size: 17px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+  .muted { color: var(--muted); font-size: 14px; }
+  .tag { display: inline-block; font-size: 13px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--soft); color: var(--navy); margin-right: 4px; }
+  .tag.red { background: #FDECEE; color: var(--red); }
+  .tag.green { background: #E8F5E9; color: var(--green); }
+  .tag.amber { background: #FDF1DC; color: #7A4B00; }
+  .center { max-width: 420px; margin: 40px auto; }
+  .error { color: var(--red); font-weight: 600; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  td, th { text-align: left; padding: 6px 8px 6px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  a { color: var(--navy); }
+  pre { white-space: pre-wrap; font-size: 13px; background: var(--bg); padding: 8px; border-radius: 8px; margin: 4px 0 0; }
+  #qr img { width: 200px; height: 200px; background: #fff; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Dereva <b>admin</b></h1>
+  <span id="who" class="muted" style="color:#fff"></span>
+  <button id="logout" hidden style="background:transparent;color:#fff;border-color:#fff">Log out</button>
+</header>
+<nav id="tabs" hidden></nav>
+<main id="main"><p>Loading…</p></main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<script>
+{
+  // Public settings. The publishable key is meant to be public: every admin function in the
+  // database checks the admins table and the two-step login, so this page can't do anything
+  // for someone who isn't an admin. Never put a secret or service-role key here.
+  const SUPABASE_URL = 'https://nozrvdfitokrpfrhxjda.supabase.co';
+  const SUPABASE_KEY = 'sb_publishable_QXGi9wS19hOkC4AKJMj8uA_MFA8WhEt';
+  const TRACKING_PAGE = 'https://armstrongopondo.github.io/dereva-track/';
+
+  const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+  const main = document.getElementById('main');
+  const tabsEl = document.getElementById('tabs');
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const when = (iso) => iso ? new Date(iso).toLocaleString('en-KE', { timeZone: 'Africa/Nairobi', dateStyle: 'medium', timeStyle: 'short' }) : '–';
+  const ago = (iso) => { if (!iso) return 'never'; const m = Math.round((Date.now() - new Date(iso)) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
+  const kes = (n) => n == null ? '–' : `KES ${Number(n).toLocaleString('en-KE')}`;
+  const mapLink = (lat, lng) => lat != null ? `<a href="https://maps.google.com/?q=${lat},${lng}" target="_blank" rel="noopener">map</a>` : 'no position';
+
+  async function rpc(name, args) {
+    const { data, error } = await sb.rpc(name, args || {});
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  function fail(e) { main.insertAdjacentHTML('afterbegin', `<p class="error">${esc(e.message || e)}</p>`); }
+
+  // ---------- Login: password, then the authenticator-app code ----------
+
+  function showLogin(message) {
+    tabsEl.hidden = true;
+    document.getElementById('logout').hidden = true;
+    main.innerHTML = `
+      <form class="card center" id="login">
+        <h2>Admin log in</h2>
+        ${message ? `<p class="error">${esc(message)}</p>` : ''}
+        <label for="email">Email</label><input id="email" type="email" autocomplete="username" required>
+        <label for="password">Password</label><input id="password" type="password" autocomplete="current-password" required>
+        <div class="row"><button class="main" type="submit">Log in</button></div>
+      </form>`;
+    document.getElementById('login').onsubmit = async (e) => {
+      e.preventDefault();
+      const { error } = await sb.auth.signInWithPassword({
+        email: document.getElementById('email').value.trim(),
+        password: document.getElementById('password').value,
+      });
+      if (error) return showLogin('Wrong email or password.');
+      start();
+    };
+  }
+
+  async function showTwoStep() {
+    const { data: factors } = await sb.auth.mfa.listFactors();
+    const totp = (factors?.totp || []).find((f) => f.status === 'verified');
+    let factorId = totp?.id;
+    let enrolHtml = '';
+    if (!factorId) {
+      // First time: set up an authenticator app (Google Authenticator, Microsoft Authenticator…).
+      for (const f of factors?.all || []) if (f.status !== 'verified') await sb.auth.mfa.unenroll({ factorId: f.id });
+      const { data, error } = await sb.auth.mfa.enroll({ factorType: 'totp', friendlyName: 'Dereva admin' });
+      if (error) return showLogin(error.message);
+      factorId = data.id;
+      enrolHtml = `
+        <p>Set up two-step login once: open an authenticator app on your phone (for example Google Authenticator), add an account, and scan this code.</p>
+        <div id="qr"><img alt="QR code for the authenticator app" src="${esc(data.totp.qr_code)}"></div>
+        <p class="muted">Can't scan? Type this key instead: <b>${esc(data.totp.secret)}</b></p>`;
+    }
+    main.innerHTML = `
+      <form class="card center" id="twostep">
+        <h2>Two-step login</h2>
+        ${enrolHtml}
+        <label for="code">6-digit code from your authenticator app</label>
+        <input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required>
+        <p class="error" id="codeError"></p>
+        <div class="row"><button class="main" type="submit">Continue</button></div>
+      </form>`;
+    document.getElementById('twostep').onsubmit = async (e) => {
+      e.preventDefault();
+      const { error } = await sb.auth.mfa.challengeAndVerify({ factorId, code: document.getElementById('code').value.trim() });
+      if (error) return (document.getElementById('codeError').textContent = 'That code did not work. Try the newest code.');
+      start();
+    };
+  }
+
+  async function start() {
+    const { data: { session } } = await sb.auth.getSession();
+    if (!session) return showLogin();
+    document.getElementById('logout').hidden = false;
+    document.getElementById('who').textContent = session.user.email;
+    let status;
+    try { status = await rpc('admin_status'); } catch (e) { return showLogin(e.message); }
+    if (!status.listed) {
+      main.innerHTML = `<div class="card center"><h2>Not an admin</h2><p>This account is not on the admin list. Add it with supabase/admin_add_admin.sql, then log in again.</p></div>`;
+      return;
+    }
+    if (!status.two_step) return showTwoStep();
+    showTabs();
+  }
+
+  document.getElementById('logout').onclick = async () => { await sb.auth.signOut(); showLogin(); };
+
+  // ---------- Tabs ----------
+
+  const TABS = [
+    ['sos', 'SOS'], ['live', 'Live trips'], ['drivers', 'Drivers'], ['trips', 'Trips'],
+    ['reports', 'Reports'], ['money', 'Money'], ['settings', 'Settings'], ['log', 'Admin log'],
+  ];
+  let current = 'sos';
+  let refreshTimer = null;
+
+  function showTabs() {
+    tabsEl.hidden = false;
+    tabsEl.innerHTML = TABS.map(([id, label]) => `<button data-tab="${id}" class="${id === current ? 'on' : ''}">${label}</button>`).join('');
+    tabsEl.querySelectorAll('button').forEach((b) => (b.onclick = () => { current = b.dataset.tab; showTabs(); }));
+    clearInterval(refreshTimer);
+    render();
+    if (current === 'sos' || current === 'live') refreshTimer = setInterval(render, 20000);
+  }
+
+  async function render() {
+    try { await VIEWS[current](); } catch (e) {
+      if (/Not allowed/.test(e.message)) return start();
+      fail(e);
+    }
+  }
+
+  const VIEWS = {
+    async sos() {
+      const list = await rpc('admin_sos_list');
+      main.innerHTML = `
+        <div class="row" style="margin-bottom:12px"><button id="test">Send a practice alert (TEST)</button><span class="muted">Do this once a week to check alerts reach the Telegram group.</span></div>
+        ${list.length ? '' : '<p class="muted">No SOS alerts in the last 7 days.</p>'}
+        ${list.map((a) => `
+          <div class="card ${a.status === 'open' ? 'urgent' : ''}">
+            <h3><span class="tag ${a.status === 'open' ? 'red' : a.status === 'seen' ? 'amber' : 'green'}">${esc(a.status)}</span> SOS by the ${esc(a.pressed_by)} · ${when(a.created_at)}</h3>
+            <div>Customer: <b>${esc(a.customer_name)}</b> <a href="tel:${esc(a.customer_phone)}">${esc(a.customer_phone)}</a></div>
+            <div>Driver: <b>${esc(a.driver_name || 'none')}</b> ${a.driver_phone ? `<a href="tel:${esc(a.driver_phone)}">${esc(a.driver_phone)}</a>` : ''}</div>
+            <div>Car: ${esc(a.car)} (${esc(a.plate)}) · trip ${esc(a.trip_status)}</div>
+            <div>Position: ${mapLink(a.lat, a.lng)} (${ago(a.location_at)}) · <a href="${TRACKING_PAGE}?t=${esc(a.share_token)}" target="_blank" rel="noopener">live trip page</a></div>
+            <div>Guardian: ${a.guardian_name ? `${esc(a.guardian_name)} <a href="tel:${esc(a.guardian_phone)}">${esc(a.guardian_phone)}</a>` : 'none'}</div>
+            <div class="muted">Telegram: ${a.sent_at ? `sent ${when(a.sent_at)}` : `<span class="error">not sent yet</span>`} · tries ${a.send_attempts}${a.send_error ? ` · last error: ${esc(a.send_error)}` : ''}</div>
+            ${a.admin_note ? `<div class="muted">Note: ${esc(a.admin_note)}</div>` : ''}
+            ${a.status !== 'closed' ? `
+              <label for="note-${a.alert_id}">Note (optional)</label><input id="note-${a.alert_id}">
+              <div class="row">
+                ${a.status === 'open' ? `<button class="main" data-sos="${a.alert_id}" data-status="seen">Mark seen</button>` : ''}
+                <button data-sos="${a.alert_id}" data-status="closed">Close</button>
+              </div>` : ''}
+          </div>`).join('')}`;
+      document.getElementById('test').onclick = async () => {
+        if (!confirm('Send a practice alert marked TEST to the Telegram group?')) return;
+        await rpc('admin_test_alert');
+        alert('Sent. Check the Telegram group within a minute.');
+      };
+      main.querySelectorAll('[data-sos]').forEach((b) => (b.onclick = async () => {
+        const id = b.dataset.sos;
+        await rpc('admin_sos_update', { p_alert_id: id, p_status: b.dataset.status, p_note: document.getElementById(`note-${id}`).value });
+        render();
+      }));
+    },
+
+    async live() {
+      const list = await rpc('admin_live_trips');
+      main.innerHTML = `<p class="muted">Trips going on now. Refreshes every 20 seconds.</p>
+        ${list.length ? '' : '<p class="muted">No trips right now.</p>'}
+        ${list.map((t) => `
+          <div class="card ${t.flags.length ? 'urgent' : ''}">
+            <h3><span class="tag">${esc(t.status)}</span>${t.flags.map((f) => `<span class="tag red">${esc(f)}</span>`).join('')} ${esc(t.car)} (${esc(t.plate)})</h3>
+            <div>Customer: ${esc(t.customer)} <a href="tel:${esc(t.customer_phone)}">${esc(t.customer_phone)}</a></div>
+            <div>Driver: ${esc(t.driver || 'none yet')} ${t.driver_phone ? `<a href="tel:${esc(t.driver_phone)}">${esc(t.driver_phone)}</a>` : ''}</div>
+            <div class="muted">${esc(t.pickup)} → ${esc(t.dest)} · ${kes(t.fare_kes)}</div>
+            <div class="muted">Driver location: ${t.driver ? `${ago(t.location_at)} · ${mapLink(t.lat, t.lng)}` : '–'} · booked ${when(t.created_at)}${t.expired_at ? ' · <b>no driver found</b>' : ''}</div>
+            <div class="row"><button data-events="${t.id}">Event log</button></div>
+            <div id="events-${t.id}"></div>
+          </div>`).join('')}`;
+      bindEvents();
+    },
+
+    async drivers() {
+      const list = await rpc('admin_drivers');
+      main.innerHTML = `${list.length ? '' : '<p class="muted">No drivers yet.</p>'}
+        ${list.map((d) => `
+          <div class="card ${!d.approved ? 'urgent' : ''}">
+            <h3>${esc(d.name)} ${d.approved ? '<span class="tag green">approved</span>' : '<span class="tag amber">waiting for approval</span>'} ${d.suspended ? '<span class="tag red">suspended</span>' : ''} ${d.online ? '<span class="tag">online</span>' : ''}</h3>
+            <div><a href="tel:${esc(d.phone)}">${esc(d.phone)}</a> · ${esc(d.email)}</div>
+            <div class="muted">Gearbox: ${esc(d.transmissions || 'not set')} · trips done ${d.trips_done} · rating ${d.rating_avg ?? '–'} (${d.rating_count}) · hand-backs in 30 days: <b>${d.handbacks_30d}</b> · signed up ${when(d.signed_up)}</div>
+            ${d.suspended ? `<div class="error">Suspended: ${esc(d.suspended_reason)}</div>` : ''}
+            <div class="row">
+              ${d.approved ? `<button data-driver="${d.id}" data-action="unapprove">Remove approval</button>` : `<button class="main" data-driver="${d.id}" data-action="approve">Approve</button>`}
+              ${d.suspended ? `<button data-driver="${d.id}" data-action="unsuspend">Lift suspension</button>` : `<button class="danger" data-driver="${d.id}" data-action="suspend">Suspend</button>`}
+              <button data-docs="${d.id}">Documents</button>
+            </div>
+            <div id="docs-${d.id}"></div>
+          </div>`).join('')}`;
+      main.querySelectorAll('[data-docs]').forEach((b) => (b.onclick = () => showDocs(b.dataset.docs).catch(fail)));
+      main.querySelectorAll('[data-driver]').forEach((b) => (b.onclick = async () => {
+        const d = list.find((x) => x.id === b.dataset.driver);
+        let approved = d.approved, suspended = d.suspended, reason = d.suspended_reason;
+        if (b.dataset.action === 'approve') { if (!confirm(`Approve ${d.name}? Check their documents first.`)) return; approved = true; }
+        if (b.dataset.action === 'unapprove') { if (!confirm(`Remove ${d.name}'s approval?`)) return; approved = false; }
+        if (b.dataset.action === 'suspend') { reason = prompt(`Why are you suspending ${d.name}? They will see this reason.`); if (!reason) return; suspended = true; }
+        if (b.dataset.action === 'unsuspend') { if (!confirm(`Lift ${d.name}'s suspension?`)) return; suspended = false; reason = null; }
+        await rpc('admin_set_driver', { p_driver_id: d.id, p_approved: approved, p_suspended: suspended, p_reason: reason });
+        render();
+      }));
+    },
+
+    async trips() {
+      main.innerHTML = `
+        <form id="search" class="row" style="margin-bottom:12px"><input id="q" placeholder="Plate, name, phone or place" style="flex:1"><button class="main">Search</button></form>
+        <div id="results"><p>Loading…</p></div>`;
+      const show = async (q) => {
+        const list = await rpc('admin_trips', { p_search: q });
+        document.getElementById('results').innerHTML = list.length ? list.map((t) => `
+          <div class="card">
+            <h3><span class="tag">${esc(t.status)}</span> ${when(t.created_at)} · ${esc(t.car)} (${esc(t.plate)})</h3>
+            <div>Customer: ${esc(t.customer)} ${esc(t.customer_phone)} · Driver: ${esc(t.driver || '–')} ${esc(t.driver_phone || '')}</div>
+            <div class="muted">${esc(t.pickup)} → ${esc(t.dest)} · ${t.distance_km} km · ${kes(t.fare_kes)}</div>
+            ${t.cancel_reason ? `<div class="muted">Cancelled: ${esc(t.cancel_reason)}</div>` : ''}
+            ${t.refusal_reason ? `<div class="muted">Refused: ${esc(t.refusal_reason)}</div>` : ''}
+            <div class="row"><button data-events="${t.id}">Event log</button><button data-photos="${t.id}">Photos</button></div>
+            <div id="events-${t.id}"></div>
+            <div id="photos-${t.id}"></div>
+          </div>`).join('') : '<p class="muted">No trips found.</p>';
+        bindPhotos();
+        bindEvents();
+      };
+      document.getElementById('search').onsubmit = (e) => { e.preventDefault(); show(document.getElementById('q').value).catch(fail); };
+      await show('');
+    },
+
+    async reports() {
+      const list = await rpc('admin_reports');
+      main.innerHTML = `${list.length ? '' : '<p class="muted">No reports.</p>'}
+        ${list.map((r) => `
+          <div class="card ${r.status === 'open' ? 'urgent' : ''}">
+            <h3><span class="tag ${r.status === 'closed' ? 'green' : 'amber'}">${esc(r.status)}</span> ${esc(r.category)} · from the ${esc(r.reporter)} · ${when(r.created_at)}</h3>
+            <div>${esc(r.reporter_name)} <a href="tel:${esc(r.reporter_phone)}">${esc(r.reporter_phone)}</a> · ${esc(r.car)} (${esc(r.plate)})</div>
+            ${r.note ? `<pre>${esc(r.note)}</pre>` : ''}
+            ${r.admin_note ? `<div class="muted">Admin note: ${esc(r.admin_note)}</div>` : ''}
+            <label for="rnote-${r.report_id}">Note (optional)</label><input id="rnote-${r.report_id}">
+            <div class="row">
+              <button data-report="${r.report_id}" data-status="under_review">Under review</button>
+              <button data-report="${r.report_id}" data-status="closed">Close</button>
+              <button data-events="${r.trip_id}">Trip event log</button>
+              <button data-photos="${r.trip_id}">Photos</button>
+            </div>
+            <div id="events-${r.trip_id}"></div>
+            <div id="photos-${r.trip_id}"></div>
+          </div>`).join('')}`;
+      bindPhotos();
+      main.querySelectorAll('[data-report]').forEach((b) => (b.onclick = async () => {
+        const id = b.dataset.report;
+        await rpc('admin_report_update', { p_report_id: id, p_status: b.dataset.status, p_note: document.getElementById(`rnote-${id}`).value });
+        render();
+      }));
+      bindEvents();
+    },
+
+    // Commission records (R-70 to R-73): what each driver owes, payments, corrections, CSV.
+    async money() {
+      const list = await rpc('admin_balances');
+      const month = new Date().toISOString().slice(0, 7);
+      const options = list.map((d) => `<option value="${esc(d.driver_id)}">${esc(d.name)} · ${esc(d.phone)}</option>`).join('');
+      main.innerHTML = `<p class="muted">A driver's balance is what they owe Dereva in commission. Lines are never changed: fix a mistake with a correction.</p>
+        <div class="card"><table><tr><th>Driver</th><th>Owes</th><th>Last payment</th></tr>
+          ${list.length ? list.map((d) => `<tr><td>${esc(d.name)}<br><span class="muted">${esc(d.phone)}</span></td><td>${kes(d.balance)}</td><td>${esc(d.last_payment || '–')}</td></tr>`).join('') : '<tr><td colspan="3" class="muted">No records yet. Lines appear when trips are completed.</td></tr>'}
+        </table></div>
+        <form class="card" id="pay">
+          <h3>Record a payment received</h3>
+          <label for="pay-driver">Driver</label><select id="pay-driver" required>${options}</select>
+          <label for="pay-amount">Amount (KES)</label><input id="pay-amount" type="number" min="1" step="1" required>
+          <label for="pay-code">M-Pesa code</label><input id="pay-code" required maxlength="12" style="text-transform:uppercase">
+          <label for="pay-date">Date received</label><input id="pay-date" type="date" required value="${new Date().toISOString().slice(0, 10)}">
+          <label for="pay-note">Note (optional)</label><input id="pay-note" maxlength="300">
+          <div class="row"><button class="main" type="submit">Save payment</button></div>
+        </form>
+        <form class="card" id="fix">
+          <h3>Add a correction</h3>
+          <p class="muted">Positive adds to what the driver owes; negative takes away.</p>
+          <label for="fix-driver">Driver</label><select id="fix-driver" required>${options}</select>
+          <label for="fix-amount">Amount (KES)</label><input id="fix-amount" type="number" step="1" required>
+          <label for="fix-note">Reason</label><input id="fix-note" required maxlength="300">
+          <div class="row"><button type="submit">Save correction</button></div>
+        </form>
+        <div class="card">
+          <h3>Download a month</h3>
+          <div class="row"><input id="csv-month" type="month" value="${month}" style="max-width:180px">
+          <button id="csv-trips">Trips CSV</button><button id="csv-ledger">Ledger CSV</button></div>
+        </div>`;
+      document.getElementById('pay').onsubmit = async (e) => {
+        e.preventDefault();
+        const amount = Number(document.getElementById('pay-amount').value);
+        const code = document.getElementById('pay-code').value.trim().toUpperCase();
+        if (!confirm(`Record ${kes(amount)} with M-Pesa code ${code}?`)) return;
+        try {
+          await rpc('admin_record_payment', {
+            p_driver: document.getElementById('pay-driver').value, p_amount: amount, p_mpesa_code: code,
+            p_paid_on: document.getElementById('pay-date').value, p_note: document.getElementById('pay-note').value || null,
+          });
+          render();
+        } catch (err) { fail(err); }
+      };
+      document.getElementById('fix').onsubmit = async (e) => {
+        e.preventDefault();
+        const amount = Number(document.getElementById('fix-amount').value);
+        if (!confirm(`Add a correction of ${kes(amount)}?`)) return;
+        try {
+          await rpc('admin_add_correction', {
+            p_driver: document.getElementById('fix-driver').value, p_amount: amount, p_note: document.getElementById('fix-note').value,
+          });
+          render();
+        } catch (err) { fail(err); }
+      };
+      const download = async (part) => {
+        const m = document.getElementById('csv-month').value;
+        if (!m) return;
+        try {
+          const data = await rpc('admin_month_records', { p_month: `${m}-01` });
+          const rows = data[part] || [];
+          if (!rows.length) return alert('Nothing recorded in that month.');
+          const cols = Object.keys(rows[0]);
+          // Quote every cell; a leading = + - @ is prefixed so spreadsheets don't run it as a formula.
+          const cell = (v) => { let t = v == null ? '' : String(v); if (typeof v !== 'number' && /^[=+\-@]/.test(t)) t = "'" + t; return `"${t.replace(/"/g, '""')}"`; };
+          const csv = [cols.join(','), ...rows.map((r) => cols.map((c) => cell(r[c])).join(','))].join('\r\n');
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+          a.download = `dereva-${part}-${m}.csv`;
+          a.click();
+          URL.revokeObjectURL(a.href);
+        } catch (err) { fail(err); }
+      };
+      document.getElementById('csv-trips').onclick = () => download('trips');
+      document.getElementById('csv-ledger').onclick = () => download('ledger');
+    },
+
+    async settings() {
+      const s = await rpc('admin_settings');
+      main.innerHTML = `<p class="muted">Changes apply straight away. Each change is saved in the admin log.</p>
+        <div class="card"><table>${Object.entries(s).map(([k, v]) => `
+          <tr><th>${esc(k)}</th><td>${typeof v === 'boolean' || typeof v === 'number' || /^-?\d+(\.\d+)?$/.test(String(v))
+            ? `<div class="row" style="margin:0"><input id="set-${esc(k)}" value="${esc(v)}" style="max-width:160px"><button data-setting="${esc(k)}">Save</button></div>`
+            : `<span class="muted">${esc(v)}</span>`}</td></tr>`).join('')}</table></div>`;
+      main.querySelectorAll('[data-setting]').forEach((b) => (b.onclick = async () => {
+        const name = b.dataset.setting;
+        const value = document.getElementById(`set-${name}`).value.trim();
+        if (!confirm(`Change ${name} from ${s[name]} to ${value}?`)) return;
+        await rpc('admin_set_setting', { p_name: name, p_value: value });
+        render();
+      }));
+    },
+
+    async log() {
+      const list = await rpc('admin_recent_log');
+      main.innerHTML = `<div class="card"><table><tr><th>When</th><th>Who</th><th>What</th></tr>
+        ${list.map((l) => `<tr><td>${when(l.at)}</td><td>${esc(l.by)}</td><td>${esc(l.action)} ${esc(l.target || '')}<br><span class="muted">${esc(JSON.stringify(l.detail))}</span></td></tr>`).join('')}
+      </table></div>`;
+    },
+  };
+
+  // Private photos are shown through links that expire after 5 minutes.
+  async function signed(bucket, path) {
+    if (!path) return '';
+    const { data } = await sb.storage.from(bucket).createSignedUrl(path, 300);
+    return data?.signedUrl || '';
+  }
+  const thumb = (url, caption) => `<figure style="margin:0;width:140px;display:inline-block;vertical-align:top;margin-right:8px">
+    ${url ? `<a href="${esc(url)}" target="_blank" rel="noopener"><img src="${esc(url)}" alt="${esc(caption)}" style="width:140px;height:140px;object-fit:cover;border-radius:8px;background:#E8ECF4"></a>` : '<div style="width:140px;height:140px;border-radius:8px;background:#E8ECF4"></div>'}
+    <figcaption class="muted">${esc(caption)}</figcaption></figure>`;
+
+  const DOC = { selfie: 'Photo (selfie)', id_front: 'ID front', id_back: 'ID back', licence: 'Driving licence', good_conduct: 'Good conduct', psv_badge: 'PSV badge' };
+
+  // A driver's documents, with Approve and Reject (R-50). Test with made-up documents only
+  // until the ODPC registration is done.
+  async function showDocs(driverId) {
+    const box = document.getElementById(`docs-${driverId}`);
+    if (box.innerHTML) return (box.innerHTML = '');
+    const data = await rpc('admin_documents', { p_driver_id: driverId });
+    const missing = data.required.filter((k) => !data.documents.some((d) => d.kind === k));
+    const cards = await Promise.all(data.documents.map(async (d) => `
+      <div class="card" style="margin-top:8px">
+        ${thumb(await signed('driver-docs', d.path), DOC[d.kind] || d.kind)}
+        <div style="display:inline-block;vertical-align:top;max-width:60%">
+          <b>${esc(DOC[d.kind] || d.kind)}</b> <span class="tag ${d.status === 'approved' ? 'green' : d.status === 'rejected' ? 'red' : 'amber'}">${esc(d.status)}</span>
+          ${d.expires_on ? `<div class="muted">Expires ${esc(d.expires_on)}</div>` : ''}
+          ${d.reject_reason ? `<div class="error">Rejected: ${esc(d.reject_reason)}</div>` : ''}
+          <div class="row">
+            <button class="main" data-doc="${d.id}" data-ok="1">Approve</button>
+            <button class="danger" data-doc="${d.id}" data-ok="0">Reject</button>
+          </div>
+        </div>
+      </div>`));
+    box.innerHTML = `
+      <p class="muted">Consent given: ${data.consent_at ? when(data.consent_at) : '<b>not yet</b>'}${missing.length ? ` · Missing: ${missing.map((k) => DOC[k] || k).join(', ')}` : ''}</p>
+      ${cards.join('') || '<p class="muted">No documents uploaded.</p>'}`;
+    box.querySelectorAll('[data-doc]').forEach((b) => (b.onclick = async () => {
+      const ok = b.dataset.ok === '1';
+      let reason = null;
+      if (!ok) { reason = prompt('Why are you rejecting it? The driver will see this.'); if (!reason) return; }
+      else if (!confirm('Approve this document? Check it carefully first.')) return;
+      await rpc('admin_review_document', { p_document_id: b.dataset.doc, p_approve: ok, p_reason: reason });
+      box.innerHTML = '';
+      showDocs(driverId).catch(fail);
+    }));
+  }
+
+  // "Photos" buttons: a trip's photos, the driver's approved photo and the keys record (R-52 to R-56).
+  function bindPhotos() {
+    main.querySelectorAll('[data-photos]').forEach((b) => (b.onclick = async () => {
+      const box = document.getElementById(`photos-${b.dataset.photos}`);
+      if (box.innerHTML) return (box.innerHTML = '');
+      try {
+        const data = await rpc('admin_trip_photos', { p_trip_id: b.dataset.photos });
+        const items = await Promise.all(data.photos.map(async (p) =>
+          thumb(await signed('trip-photos', p.path), `${p.stage}${p.side ? ' · ' + p.side : ''} · ${when(p.taken_at)}`)));
+        box.innerHTML = `
+          ${data.approved_selfie ? thumb(await signed('driver-docs', data.approved_selfie), 'Approved driver photo') : ''}
+          ${items.join('') || '<p class="muted">No photos.</p>'}
+          ${data.keys_to ? `<p>Keys given to: <b>${esc(data.keys_to === 'named' ? data.keys_person : data.keys_to)}</b></p>` : ''}
+          ${data.photos_missing && data.photos_missing.length ? `<p class="error">Photos missing: ${esc(data.photos_missing.join(', '))}</p>` : ''}`;
+      } catch (e) { fail(e); }
+    }));
+  }
+
+  // "Event log" buttons open the trip's events and flags under the card.
+  function bindEvents() {
+    main.querySelectorAll('[data-events]').forEach((b) => (b.onclick = async () => {
+      const box = document.getElementById(`events-${b.dataset.events}`);
+      if (box.innerHTML) return (box.innerHTML = '');
+      const data = await rpc('admin_trip_events', { p_trip_id: b.dataset.events });
+      box.innerHTML = `<table>${data.events.map((e) => `<tr><td>${when(e.at)}</td><td><b>${esc(e.event)}</b> ${esc(e.by || 'system')}<br><span class="muted">${esc(JSON.stringify(e.detail))}</span></td><td>${mapLink(e.lat, e.lng)}</td></tr>`).join('')}</table>
+        ${data.flags.length ? `<p>Flags: ${data.flags.map((f) => `<span class="tag ${f.cleared_at ? '' : 'red'}">${esc(f.flag)}</span>`).join('')}</p>` : ''}`;
+    }));
+  }
+
+  sb.auth.onAuthStateChange((event) => { if (event === 'SIGNED_OUT') showLogin(); });
+  start();
+}
+</script>
+</body>
+</html>
