@@ -231,7 +231,10 @@
 
     async drivers() {
       const list = await rpc('admin_drivers');
-      main.innerHTML = `${list.length ? '' : '<p class="muted">No drivers yet.</p>'}
+      // The same ID or licence number on two or more accounts: flagged, never blocked.
+      const matches = await rpc('admin_number_matches').catch(() => []);
+      main.innerHTML = `${matches.map((m) => `<div class="card urgent"><b>Same ${esc(m.field)} on ${m.drivers.length} accounts:</b> ${m.drivers.map((d) => `${esc(d.name)} (${esc(d.phone)})`).join(', ')}<div class="muted">Check their documents before approving. It may be the same person with two accounts, or someone using another person's documents.</div></div>`).join('')}
+        ${list.length ? '' : '<p class="muted">No drivers yet.</p>'}
         ${list.map((d) => `
           <div class="card ${!d.approved ? 'urgent' : ''}">
             <h3>${esc(d.name)} ${d.approved ? '<span class="tag green">approved</span>' : '<span class="tag amber">waiting for approval</span>'} ${d.suspended ? '<span class="tag red">suspended</span>' : ''} ${d.online ? '<span class="tag">online</span>' : ''}</h3>
@@ -443,7 +446,16 @@
           </div>
         </div>
       </div>`));
-    box.innerHTML = `
+    const others = (list) => list.map((o) => `${esc(o.name)} (${esc(o.phone)})${o.approved ? ' · approved' : ''}${o.suspended ? ' · suspended' : ''}`).join(', ');
+    const numbers = `
+      <div class="card" style="margin-top:8px">
+        <b>Typed numbers</b> <span class="muted">(compare with the photos)</span>
+        <div>National ID: <b>${data.national_id ? esc(data.national_id) : '<span class="error">not typed yet</span>'}</b></div>
+        ${data.id_matches?.length ? `<div class="error">Same ID number on: ${others(data.id_matches)}</div>` : ''}
+        <div>Driving licence: <b>${data.licence_number ? esc(data.licence_number) : '<span class="error">not typed yet</span>'}</b></div>
+        ${data.licence_matches?.length ? `<div class="error">Same licence number on: ${others(data.licence_matches)}</div>` : ''}
+      </div>`;
+    box.innerHTML = `${numbers}
       <p class="muted">Consent given: ${data.consent_at ? when(data.consent_at) : '<b>not yet</b>'}${missing.length ? ` · Missing: ${missing.map((k) => DOC[k] || k).join(', ')}` : ''}</p>
       ${cards.join('') || '<p class="muted">No documents uploaded.</p>'}`;
     box.querySelectorAll('[data-doc]').forEach((b) => (b.onclick = async () => {
